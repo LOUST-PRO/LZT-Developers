@@ -7,7 +7,8 @@ on:
 
 jobs:
   deploy:
-    runs-on: self-hosted
+    runs-on: [self-hosted, Linux, X64, hestia]
+
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -15,6 +16,15 @@ jobs:
       # Antes: git pull + npm ci + npm run build + pm2 restart EN EL REPO VIVO.
       # Ahora: la cola global construye en un worktree AISLADO y activa con
       # swap atomico + health + rollback (nunca retrocede de hash).
+      #
+      # 2026-12-07 — el enqueue ya NO va por `ssh loust-vps-multiplex`. Ese
+      # alias solo existe en el ~/.ssh/config del PORTATIL: el runner corre en
+      # el PROPIO host de deploy, asi que el ssh moria con "Could not resolve
+      # hostname". Y `sudo` tampoco puede elevar (NO_NEW_PRIVS en el runner).
+      # Ahora se llama a la cola en LOCAL, como ya hace showcase.
+      #
+      # NO hay pasos de install/build aqui: `npm ci` + `npm run build` los hace
+      # la cola global en el worktree aislado (con el gestor de esta app).
       - name: "\U0001F4E5 Encolar el deploy en la cola global"
         id: queue
         env:
@@ -24,17 +34,15 @@ jobs:
         run: |
           set -euo pipefail
           TS_EPOCH=$(date -u -d "$TS" +%s)
-          JOB=$(ssh -o BatchMode=yes loust-vps-multiplex \
-            "lzt-deploy-enqueue --app $APP --sha $SHA --commit-ts $TS_EPOCH")
+          JOB=$(/usr/local/bin/lzt-deploy-enqueue --app $APP --sha $SHA --commit-ts $TS_EPOCH)
           echo "job=$JOB" >> "$GITHUB_OUTPUT"
           echo "job encolado: $JOB"
 
-      - name: "\u23F3\uFE0F Esperar al resultado de la cola"
+      - name: "⏳️ Esperar al resultado de la cola"
         run: |
-          ssh -o BatchMode=yes loust-vps-multiplex \
-            "lzt-deploy-queue wait '${{ steps.queue.outputs.job }}' --timeout 3600"
+          /usr/local/bin/lzt-deploy-queue wait '${{ steps.queue.outputs.job }}' --timeout 3600
 
       - name: "\U0001F4CA Resumen del deploy"
         run: |
-          ssh -o BatchMode=yes loust-vps-multiplex \
-            "lzt-deploy-queue active; lzt-deploy-queue status --app lzt-dev"
+          /usr/local/bin/lzt-deploy-queue active
+          /usr/local/bin/lzt-deploy-queue status --app lzt-dev
